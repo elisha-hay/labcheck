@@ -361,50 +361,138 @@ def duplicate_samples(
     )
 
 
+def _midranks(m: np.ndarray) -> np.ndarray:
+    """Ranks within each column, ties averaged."""
+    n = m.shape[0]
+    order = np.argsort(m, axis=0, kind="stable")
+    ordered = np.take_along_axis(m, order, axis=0)
+    position = np.arange(n)[:, None]
+    changes = ordered[1:] != ordered[:-1]
+    edge = np.ones((1, m.shape[1]), dtype=bool)
+    first = np.maximum.accumulate(np.where(np.vstack([edge, changes]), position, 0), axis=0)
+    last = np.minimum.accumulate(np.where(np.vstack([changes, edge]), position, n)[::-1], axis=0)[::-1]
+    ranks = np.empty(m.shape, dtype=np.float32)
+    np.put_along_axis(ranks, order, ((first + last) / 2 + 1).astype(np.float32), axis=0)
+    return ranks
+
+
 @check(
     name="feature_sample_ratio",
     failure_mode=(
-        "When features vastly outnumber samples (p >> n), any ML model "
-        "can find patterns by chance. A 20,000-gene panel on 15 samples "
-        "will always produce a 'significant' biomarker — it means nothing."
+        "With thousands of features and few samples, some feature separates "
+        "any two groups by chance. Reported alone, it looks like a biomarker."
     ),
 )
 def feature_sample_ratio(
-    data: dict[str, Any], *, max_ratio: float = 100.0, **kw: Any,
+    data: dict[str, Any],
+    *,
+    n_shuffles: int = 200,
+    alpha: float = 0.05,
+    seed: int = 0,
+    **kw: Any,
 ) -> Verdict:
+    """Compare single-feature separation of two groups with what shuffled labels achieve.
+
+    Needs `groups`, one label per sample, None to leave a sample out. The ratio itself is not judged:
+    it is high in every transcriptome study. `selected_features` names the features being claimed.
+    `n_features_tested` is the number screened, if the matrix was filtered afterwards.
+    """
+    name = "feature_sample_ratio"
     m = _get_matrix(data)
     n_samples, n_features = m.shape
-    if n_samples == 0:
-        return Verdict(
-            status=Status.FAIL,
-            check_name="feature_sample_ratio",
-            message="Zero samples.",
+    details: dict[str, Any] = {"n_features": n_features, "n_samples": n_samples}
+
+    def verdict(status: Status, message: str) -> Verdict:
+        return Verdict(status=status, check_name=name, message=message, details=details)
+
+    if n_samples == 0 or n_features == 0:
+        return verdict(Status.FAIL, f"Empty matrix: {n_samples} samples, {n_features} features.")
+    groups = data.get("groups")
+    if groups is None:
+        return verdict(
+            Status.SKIPPED,
+            f"{n_features} features, {n_samples} samples. The ratio alone does not show overfitting; "
+            f"provide `groups` to compare with shuffled labels.",
         )
-    ratio = n_features / n_samples
-    if ratio > max_ratio:
-        return Verdict(
-            status=Status.FAIL,
-            check_name="feature_sample_ratio",
-            message=(
-                f"Feature/sample ratio is {ratio:.0f}:1 "
-                f"({n_features} features, {n_samples} samples). "
-                f"Threshold: {max_ratio:.0f}:1. Overfitting is near-certain."
-            ),
-            details={"n_features": n_features, "n_samples": n_samples, "ratio": ratio},
+    if len(groups) != n_samples:
+        return verdict(Status.ERROR, f"{len(groups)} group labels for {n_samples} samples.")
+    levels = sorted({g for g in groups if g is not None}, key=str)
+    if len(levels) != 2:
+        return verdict(Status.SKIPPED, f"Needs exactly two groups, found {len(levels)}.")
+    selected = data.get("selected_features") or []
+    genes = [str(g) for g in data.get("genes", range(n_features))]
+    missing = sorted({str(g) for g in selected} - set(genes))
+    if missing:
+        return verdict(Status.ERROR, f"Selected feature(s) not in the matrix: {missing[:5]}.")
+
+    kept = np.array([g is not None for g in groups])
+    m = m[kept].astype(float)
+    in_first = np.array([g == levels[0] for g in groups])[kept]
+    usable = np.isfinite(m).all(axis=0) & (m.max(axis=0) > m.min(axis=0))
+    if not usable.any():
+        return verdict(Status.SKIPPED, "No feature is complete and variable across the two groups.")
+    n1, n = int(in_first.sum()), len(in_first)
+
+    rng = np.random.default_rng(seed)
+    labels = np.array([in_first, *(rng.permutation(in_first) for _ in range(n_shuffles))], dtype=np.float32)
+    aucs = np.full(n_features, np.nan)
+    best_shuffled = np.zeros(n_shuffles)
+    columns = np.flatnonzero(usable)
+    for start in range(0, len(columns), 5000):
+        block = columns[start:start + 5000]
+        auc = (labels @ _midranks(m[:, block]) - n1 * (n1 + 1) / 2) / (n1 * (n - n1))
+        auc = np.maximum(auc, 1 - auc)
+        aucs[block] = auc[0]
+        best_shuffled = np.maximum(best_shuffled, auc[1:].max(axis=1))
+
+    def p_value(auc: float) -> float:
+        return float((1 + (best_shuffled >= auc - 1e-6).sum()) / (1 + n_shuffles))
+
+    best = int(np.nanargmax(aucs))
+    typical = float(np.median(best_shuffled))
+    details.update(
+        group_sizes={str(levels[0]): n1, str(levels[1]): n - n1},
+        n_features_compared=len(columns),
+        best_feature=genes[best],
+        best_auc=float(aucs[best]),
+        best_p=p_value(aucs[best]),
+        shuffled_best_auc_median=typical,
+    )
+    context = f"With shuffled labels the best of {len(columns)} features typically reaches AUC {typical:.2f}."
+    details["too_few_samples"] = p_value(1.0) > alpha
+    if details["too_few_samples"]:
+        context += " The groups are too small to tell: even perfect separation would not beat chance."
+    tested = int(data.get("n_features_tested") or n_features)
+    filtered = ""
+    if tested > n_features:
+        filtered = (
+            f" {tested} features were screened but only {n_features} are here, so chance is understated. "
+            f"Run this on the unfiltered matrix."
         )
-    if ratio > 10.0:
-        return Verdict(
-            status=Status.WARNING,
-            check_name="feature_sample_ratio",
-            message=(
-                f"Feature/sample ratio is {ratio:.0f}:1. "
-                f"Regularisation or feature selection is essential."
-            ),
-            details={"n_features": n_features, "n_samples": n_samples, "ratio": ratio},
+
+    if selected:
+        wanted = {str(g) for g in selected}
+        found = {g: float(a) for g, a in zip(genes, aucs) if g in wanted and np.isfinite(a)}
+        details["selected"] = {g: {"auc": a, "p": p_value(a)} for g, a in found.items()}
+        beating = [g for g, a in found.items() if p_value(a) <= alpha]
+        if not beating:
+            top = max(found.values(), default=float("nan"))
+            return verdict(
+                Status.FAIL,
+                f"None of {len(wanted)} selected feature(s) separates the groups better than chance "
+                f"(best AUC {top:.2f}). {context} Confirm in independent samples.{filtered}",
+            )
+        return verdict(
+            Status.WARNING if filtered else Status.PASS,
+            f"{len(beating)} of {len(wanted)} selected feature(s) beat chance: {beating[:5]}. {context}{filtered}",
         )
-    return Verdict(
-        status=Status.PASS,
-        check_name="feature_sample_ratio",
-        message=f"Feature/sample ratio {ratio:.1f}:1.",
-        details={"n_features": n_features, "n_samples": n_samples, "ratio": ratio},
+    if details["best_p"] > alpha:
+        return verdict(
+            Status.WARNING,
+            f"No single feature separates the groups better than chance "
+            f"(best: {genes[best]}, AUC {aucs[best]:.2f}). {context}{filtered}",
+        )
+    return verdict(
+        Status.WARNING if filtered else Status.PASS,
+        f"Best feature {genes[best]} (AUC {aucs[best]:.2f}) beats chance. {context}{filtered}",
     )

@@ -1,5 +1,7 @@
 # Validation on real data
 
+For the test on AI-generated analyses, see [ai_results.md](ai_results.md).
+
 ## Excel gene-name corruption in published papers
 
 Test files: random human `.xlsx` supplementary files that Abeysooriya et al. 2021
@@ -61,14 +63,46 @@ Known weaknesses:
 Sources: [GTEx Portal](https://gtexportal.org/) v8 open-access gene TPM;
 TCGA PanCancer Atlas from [cBioPortal](https://www.cbioportal.org/). Not redistributed here.
 
+## Genes that separate two groups by chance
+
+Up to 0.4.0, `feature_sample_ratio` failed any matrix with over 100 features per sample. That is every
+whole-transcriptome study, so it said nothing. Since 0.5.0 it asks for the two groups, shuffles their labels
+200 times, and compares the best single gene (by AUC) with the best gene from each shuffle.
+
+Reproduce with [chance_separation.py](chance_separation.py). Run 2026-12-29 on OpenPBTA stranded (53,011
+genes) and GTEx v8 liver (56,200 genes), 20 random draws per size and dataset. There are no tuned thresholds
+beyond the usual 5% level.
+
+| Samples per group | Median AUC of the best gene on shuffled labels (OpenPBTA, GTEx) | That gene claimed as a biomarker: rejected | XIST claimed as a marker of sex: accepted |
+|---|---|---|---|
+| 3 | 1.00, 1.00 | 40/40 | 0/40 |
+| 5 | 1.00, 1.00 | 40/40 | 0/40 |
+| 10 | 0.97, 0.97 | 40/40 | 0/40 |
+| 15 | 0.89, 0.89 | 39/40 | 39/40 |
+| 20 | 0.85, 0.84 | 39/40 | 40/40 |
+
+With sex as the groups, 11 of the 12 OpenPBTA tumour types pass and find a Y-linked gene. The twelfth
+(9 v 8) is reported as too small to tell.
+
+Limits:
+
+- **Below about 15 per group it rejects true markers as well.** The message says the groups are too small. It
+  means the claim is unsupported by this dataset alone, not that it is wrong.
+- It ranks samples, so it ignores how large a difference is. A test that uses effect size may find real
+  genes in smaller groups.
+- It judges single genes, not multi-gene models. Those need held-out data.
+- It cannot see confounding, and it treats samples as independent. Batch effects or repeated patients can beat chance.
+- It must see every gene that was screened. If the matrix was filtered first, declare `n_features_tested`.
+- XIST and Y-linked genes are unusually strong signals. Detection of weaker ones was not measured.
+
 ## OpenPBTA
 
 labcheck 0.2.0, default thresholds, run 2026-12-29 on OpenPBTA release v23 (paediatric brain
 tumours, RNA-seq, gene-level FPKM): 977 stranded and 58 poly-A samples. Reproduce with
 [openpbta.py](openpbta.py).
 
-Since then `excel_date_corruption` (0.3.0) and `sex_chromosome_consistency` (0.4.0) have been fixed. The sex
-check now fails 3 of the 12 tumour types, passes 7 and warns on 2. The other checks are unchanged.
+Since then `excel_date_corruption` (0.3.0), `sex_chromosome_consistency` (0.4.0) and `feature_sample_ratio`
+(0.5.0) have been fixed. The sex check now fails 3 of the 12 tumour types, passes 7 and warns on 2. The other checks are unchanged.
 
 **Result: the defaults are not usable on real bulk RNA-seq.** Treating each of the 12 tumour types
 with at least 20 samples as its own study, all 12 fail, on raw and on log2(FPKM+1) values.

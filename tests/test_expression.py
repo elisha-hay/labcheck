@@ -216,18 +216,58 @@ class TestDuplicateSamples:
 # --- feature_sample_ratio ---
 
 class TestFeatureSampleRatio:
-    def test_pass(self):
-        m = np.ones((100, 50))
-        v = feature_sample_ratio(_make_data(m))
+    def _data(self, n_per_group, n_genes=2000, signal=0.0, **extra):
+        m = np.random.default_rng(1).normal(size=(2 * n_per_group, n_genes))
+        m[:n_per_group, 0] += signal
+        return _make_data(m, groups=["A"] * n_per_group + ["B"] * n_per_group, **extra)
+
+    def test_ratio_alone_is_not_judged(self):
+        v = feature_sample_ratio(_make_data(np.ones((5, 20000))))
+        assert v.status == Status.SKIPPED
+
+    def test_real_signal_passes_despite_high_ratio(self):
+        v = feature_sample_ratio(self._data(20, signal=8.0))
         assert v.status == Status.PASS
+        assert v.details["best_feature"] == "GENE0"
 
-    def test_warning(self):
-        m = np.ones((10, 200))
-        v = feature_sample_ratio(_make_data(m))
+    def test_noise_warns(self):
+        assert feature_sample_ratio(self._data(20)).status == Status.WARNING
+
+    def test_feature_picked_from_noise_fails(self):
+        data = self._data(10)
+        best = feature_sample_ratio(data).details
+        assert best["best_auc"] > 0.85  # looks like a biomarker
+        assert feature_sample_ratio({**data, "selected_features": [best["best_feature"]]}).status == Status.FAIL
+
+    def test_selected_real_feature_passes(self):
+        assert feature_sample_ratio(self._data(20, signal=8.0, selected_features=["GENE0"])).status == Status.PASS
+
+    def test_too_few_samples_never_pass(self):
+        # Perfect separation is common by chance at 3 v 3, at any ratio.
+        v = feature_sample_ratio(self._data(3, n_genes=60, signal=50.0))
         assert v.status == Status.WARNING
+        assert v.details["too_few_samples"] and "too small to tell" in v.message
+        assert not feature_sample_ratio(self._data(20)).details["too_few_samples"]
 
-    def test_fail(self):
-        m = np.ones((5, 20000))
-        v = feature_sample_ratio(_make_data(m))
-        assert v.status == Status.FAIL
-        assert "Overfitting" in v.message
+    def test_filtered_matrix_does_not_pass(self):
+        v = feature_sample_ratio(self._data(20, n_genes=20, signal=8.0, n_features_tested=20000))
+        assert v.status == Status.WARNING
+        assert "unfiltered" in v.message
+
+    def test_ties_and_missing_values(self):
+        m = np.zeros((6, 3))
+        m[:3, 0] = 1.0            # separates perfectly
+        m[:, 1] = [1, 1, 0, 1, 0, 0]  # AUC 2/3 with ties
+        m[0, 2] = np.nan          # ignored
+        v = feature_sample_ratio(_make_data(m, groups=["A"] * 3 + ["B"] * 3, selected_features=["GENE1"]))
+        assert v.details["best_auc"] == 1.0
+        assert abs(v.details["selected"]["GENE1"]["auc"] - 2 / 3) < 1e-6
+        assert v.details["n_features_compared"] == 2
+
+    def test_bad_input(self):
+        m = np.random.default_rng(0).normal(size=(4, 3))
+        assert feature_sample_ratio(_make_data(m, groups=["A", "B"])).status == Status.ERROR
+        assert feature_sample_ratio(_make_data(m, groups=["A", "B", "C", "A"])).status == Status.SKIPPED
+        assert feature_sample_ratio(
+            _make_data(m, groups=["A", "A", "B", "B"], selected_features=["NOPE"])
+        ).status == Status.ERROR

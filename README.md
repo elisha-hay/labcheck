@@ -6,11 +6,13 @@ Composable sanity checks for AI-generated scientific results.
 
 Each check is a function: data in, verdict out. Each targets one specific way a result can be wrong while looking plausible. Checks chain into a pipeline you can run on the output of any analysis, whether an AI agent, a script or a person produced it.
 
-**Status: early (v0.4.0).** [Tested on real data](validation/README.md), with mixed results:
+**Status: early (v0.5.0).** [Tested on real data](validation/README.md), with mixed results:
 
 - `excel_date_corruption` found corrupted gene names in all 48 readable files from a random sample of published supplementary tables.
 - `sex_chromosome_consistency` raised no false alarms on 1,763 normal samples it was not designed on, and flagged 10 of 2,241 tumours. It cannot judge most testicular tumours.
-- `feature_sample_ratio` still fails every real tumour cohort tried, and `housekeeping_stability` and `expression_range` give false alarms on raw FPKM. Do not rely on their default thresholds yet.
+- `feature_sample_ratio` rejected 198 of 200 false biomarkers, made by shuffling labels on real data and picking the best gene. Below about 15 samples per group it rejects true ones too, because there is not enough evidence to tell.
+- On [28 analyses done by AI agents](validation/ai_results.md), it found no error the agent had missed and raised at least one false failure each time. It did catch five of six mistakes made on purpose. **There is no evidence yet that it adds anything to a current AI agent's own checks.**
+- `gene_symbol_format`, `housekeeping_stability`, `expression_range` and `mitochondrial_fraction` still give false alarms on real data. Do not rely on their defaults yet.
 
 Not for clinical use.
 
@@ -92,7 +94,7 @@ Needs `matrix`; `genes`, `samples`, `unit` and `sex` as noted. The matrix is sam
 | `sex_chromosome_consistency` | XIST against Y-linked expression that contradicts the `sex` labels. Needs `unit`; reports unclear samples as undetermined |
 | `mitochondrial_fraction` | High mitochondrial transcript fraction |
 | `duplicate_samples` | Near-identical samples (skipped above 500 samples) |
-| `feature_sample_ratio` | Far more features than samples |
+| `feature_sample_ratio` | Single features that separate two `groups` no better than shuffled labels do. Name the claimed ones in `selected_features` |
 
 ### `labcheck.checks.gene_id`
 
