@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "labcheck"
 version = "0.1.0"
 description = "Composable sanity checks for AI-generated scientific results"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]
 
