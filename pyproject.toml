@@ -7,6 +7,8 @@ name = "labcheck"
 version = "0.2.0"
 description = "Composable sanity checks for AI-generated scientific results"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]
 

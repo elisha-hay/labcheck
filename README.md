@@ -151,3 +151,7 @@ cd labcheck
 pip install -e ".[dev]"
 pytest
 ```
+
+## Licence
+
+[MIT](LICENSE)
