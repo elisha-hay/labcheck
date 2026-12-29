@@ -22,13 +22,53 @@ Limits: each sample was 60 papers. The rest were unavailable in the PMC open-acc
 check recognise similar patterns, so forms unknown to both would be missed. These errors were already
 known; labcheck did not discover them.
 
+## Sex labels against expression
+
+`sex_chromosome_consistency` in 0.4.0 compares XIST with the highest of SRY, RPS4Y1, DDX3Y and KDM5D within
+each sample. Confirming a label needs a twofold difference; contradicting one needs eightfold. Anything
+between is reported as undetermined. Reproduce with [sex_check.py](sex_check.py) and
+[openpbta.py](openpbta.py). Run 2026-12-29.
+
+"Flipped" means every label was swapped on purpose, to measure detection.
+
+| Data | Role | Samples | Flagged as labelled | Undetermined | Flagged when flipped |
+|---|---|---|---|---|---|
+| OpenPBTA stranded, label matches DNA | Design | 859 | 0 (0.2.0: 187) | 10 | 822 (96%) |
+| OpenPBTA stranded, label contradicts DNA | Design | 3 | 3 | 0 | |
+| GTEx v8, 5 normal tissues | **Unseen** | 1,763 | **0** | 1 | 1,726 (98%) |
+| TCGA, 5 adult tumour types | **Unseen** | 2,241 | **10** | 24 | 2,180 (97%) |
+
+**The first version of this rule failed.** It used the twofold margin both ways and looked perfect on
+OpenPBTA and on GTEx. On TCGA testicular tumours it flagged 55 of 133 men, because those tumours express
+XIST and Y-linked genes together. The eightfold margin was chosen after seeing that, on OpenPBTA and the ten
+"design" cohorts in the script. It was then fixed and tested on ten cohorts not opened before.
+
+**Three more OpenPBTA samples are flagged that have no DNA-inferred sex to check against**, so they are not in
+the table: `BS_T0RKFEKR`, `BS_ZJZXDPTP` (labelled male, high XIST, Y-linked genes near zero) and `BS_VPBMDMQX`
+(labelled female, the reverse). These are possible label errors, not confirmed ones.
+
+Known weaknesses:
+
+- **Testicular tumours:** 86 of 133 are undetermined and 5 are still flagged. No second germ-cell dataset was
+  tested. The germ-cell tumours in OpenPBTA behave the same way.
+- **Whole blood:** XIST is low in some women. 80 of 254 were undetermined, and only 30 were flagged when flipped.
+- **The 10 TCGA flags are unresolved.** Two look like label errors: one sample labelled female has Y-linked
+  expression and almost no XIST, and one labelled male has the reverse. The other eight are labelled male with
+  high XIST and weak Y-linked expression, which could be tumour biology, a mixed sample or a wrong label.
+  There was no DNA-inferred sex to settle it.
+- GTEx and TCGA labels are recorded sex, not DNA-inferred. Normal tissue is the easy case.
+
+Sources: [GTEx Portal](https://gtexportal.org/) v8 open-access gene TPM;
+TCGA PanCancer Atlas from [cBioPortal](https://www.cbioportal.org/). Not redistributed here.
+
 ## OpenPBTA
 
 labcheck 0.2.0, default thresholds, run 2026-12-29 on OpenPBTA release v23 (paediatric brain
 tumours, RNA-seq, gene-level FPKM): 977 stranded and 58 poly-A samples. Reproduce with
 [openpbta.py](openpbta.py).
 
-These checks are unchanged in 0.3.0, apart from `excel_date_corruption`.
+Since then `excel_date_corruption` (0.3.0) and `sex_chromosome_consistency` (0.4.0) have been fixed. The sex
+check now fails 3 of the 12 tumour types, passes 7 and warns on 2. The other checks are unchanged.
 
 **Result: the defaults are not usable on real bulk RNA-seq.** Treating each of the 12 tumour types
 with at least 20 samples as its own study, all 12 fail, on raw and on log2(FPKM+1) values.
@@ -45,14 +85,12 @@ with at least 20 samples as its own study, all 12 fail, on raw and on log2(FPKM+
 | `patient_leakage` | Correct on 100/100 random splits. All 100 splits leaked a patient | Works |
 | `nan_fraction`, `mitochondrial_fraction`, `duplicate_genes`, `excel_date_corruption` | No false failures | Not tested for detection here |
 
-### Why the sex check fails
+### Why the sex check failed in 0.2.0
 
-It calls XIST "high" when it exceeds twice the sample's median gene. In whole-transcriptome data most
+It called XIST "high" when it exceeds twice the sample's median gene. In whole-transcriptome data most
 genes are barely expressed: the typical sample median is 0.05 FPKM, so trace XIST is enough.
 
-Comparing XIST with Y-linked genes instead (male if RPS4Y1 + DDX3Y + KDM5D exceeds XIST) agreed with
-DNA-inferred sex in 861 of 862 stranded samples. That rule was only tried on this dataset, so it
-needs a second one before it is trusted.
+Fixed in 0.4.0: see [Sex labels against expression](#sex-labels-against-expression).
 
 ### Limits
 

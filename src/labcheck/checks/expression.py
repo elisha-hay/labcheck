@@ -162,69 +162,88 @@ def housekeeping_stability(
     )
 
 
+_SEX_LABELS = {"M": "M", "MALE": "M", "F": "F", "FEMALE": "F"}
+_Y_GENES = ("SRY", "RPS4Y1", "DDX3Y", "KDM5D")
+
+
 @check(
     name="sex_chromosome_consistency",
     failure_mode=(
-        "Sample swaps are propagated silently by AI pipelines. If XIST "
-        "is highly expressed in a sample labelled male, or SRY is expressed "
-        "in a sample labelled female, the labels are wrong and every "
-        "downstream analysis is contaminated."
+        "Sample swaps are propagated silently by AI pipelines. If a sample "
+        "labelled male expresses XIST rather than Y-linked genes, or the "
+        "reverse, the label is probably wrong and downstream analysis is "
+        "contaminated."
     ),
 )
-def sex_chromosome_consistency(data: dict[str, Any], **kw: Any) -> Verdict:
+def sex_chromosome_consistency(
+    data: dict[str, Any],
+    *,
+    match_margin: float = 1.0,
+    mismatch_margin: float = 3.0,
+    **kw: Any,
+) -> Verdict:
+    """Compare XIST with the highest Y-linked gene, within each sample.
+
+    Margins are differences on a log2(x + 1) scale. Contradicting a label needs a larger one than
+    confirming it, because some tumours, notably germ-cell tumours, express both. Samples between
+    the two margins are reported as undetermined, not as mismatches.
+    """
+    name = "sex_chromosome_consistency"
+
+    def skipped(message: str) -> Verdict:
+        return Verdict(status=Status.SKIPPED, check_name=name, message=message)
+
     sex_map: dict[str, str] | None = data.get("sex")
     if not sex_map:
+        return skipped("No sex metadata provided. Cannot check.")
+    labels = [_SEX_LABELS.get(str(sex_map.get(s, "")).strip().upper()) for s in data["samples"]]
+    if not any(labels):
+        return skipped("No sample has a male or female label. Cannot check.")
+    index = {g.upper(): i for i, g in enumerate(data["genes"])}
+    y_columns = [index[g] for g in _Y_GENES if g in index]
+    if "XIST" not in index or not y_columns:
+        return skipped(f"Needs XIST and at least one of {', '.join(_Y_GENES)}. Cannot check.")
+    unit = str(data.get("unit", "")).lower()
+    if unit not in EXPRESSION_RANGES:
         return Verdict(
-            status=Status.SKIPPED,
-            check_name="sex_chromosome_consistency",
-            message="No sex metadata provided. Cannot check.",
+            status=Status.ERROR,
+            check_name=name,
+            message=f"Unknown unit '{unit}'. Supported: {sorted(EXPRESSION_RANGES)}",
         )
-    genes = [g.upper() for g in data["genes"]]
-    samples = data["samples"]
-    if not any(sex_map.get(s, "").upper() in ("M", "F") for s in samples):
-        return Verdict(
-            status=Status.SKIPPED,
-            check_name="sex_chromosome_consistency",
-            message="No sample has an M or F label. Cannot check.",
-        )
-    m = _get_matrix(data)
-    gene_to_idx = {g: i for i, g in enumerate(genes)}
-    xist_idx = gene_to_idx.get("XIST")
-    y_indices = {g: gene_to_idx[g] for g in ("SRY", "RPS4Y1", "DDX3Y", "KDM5D") if g in gene_to_idx}
-    if xist_idx is None and not y_indices:
-        return Verdict(
-            status=Status.SKIPPED,
-            check_name="sex_chromosome_consistency",
-            message="Neither XIST nor Y-linked genes found in gene list.",
-        )
-    mismatches = []
-    for si, sample in enumerate(samples):
-        reported = sex_map.get(sample, "").upper()
-        if reported not in ("M", "F"):
+
+    values = np.clip(_get_matrix(data)[:, [index["XIST"], *y_columns]].astype(float), 0, None)
+    if not unit.startswith("log"):
+        values = np.log2(values + 1)
+    y_max = np.where(np.isnan(values[:, 1:]), -np.inf, values[:, 1:]).max(axis=1)
+
+    mismatches, undetermined, n_checked = [], [], 0
+    for sample, label, xist, y in zip(data["samples"], labels, values[:, 0], y_max):
+        if label is None:
             continue
-        if xist_idx is not None:
-            xist_val = m[si, xist_idx]
-            median_expr = float(np.nanmedian(m[si, :]))
-            if reported == "M" and xist_val > median_expr * 2:
-                mismatches.append((sample, "XIST high in reported male"))
-            if reported == "F" and xist_val < median_expr * 0.1:
-                mismatches.append((sample, "XIST low in reported female"))
-        if y_indices and reported == "F":
-            y_vals = [m[si, idx] for idx in y_indices.values()]
-            if any(v > 1.0 for v in y_vals):
-                mismatches.append((sample, "Y-linked gene expressed in reported female"))
+        support = y - xist if label == "M" else xist - y
+        if not np.isfinite(support) or -mismatch_margin < support < match_margin:
+            undetermined.append(sample)
+            continue
+        n_checked += 1
+        if support < 0:
+            reason = (
+                "XIST exceeds Y-linked genes in reported male" if label == "M"
+                else "Y-linked genes exceed XIST in reported female"
+            )
+            mismatches.append((sample, reason))
+
+    details = {"mismatches": mismatches, "undetermined": undetermined, "n_checked": n_checked}
+    unclear = f" {len(undetermined)} sample(s) could not be determined." if undetermined else ""
     if mismatches:
-        return Verdict(
-            status=Status.FAIL,
-            check_name="sex_chromosome_consistency",
-            message=f"{len(mismatches)} sex/expression mismatch(es): {mismatches[:5]}.",
-            details={"mismatches": mismatches},
-        )
-    return Verdict(
-        status=Status.PASS,
-        check_name="sex_chromosome_consistency",
-        message="Sex metadata consistent with sex-linked gene expression.",
-    )
+        status = Status.FAIL
+        message = f"{len(mismatches)} sex/expression mismatch(es): {mismatches[:5]}.{unclear}"
+    elif n_checked == 0:
+        status = Status.SKIPPED
+        message = f"XIST and Y-linked expression are too similar to call any sample.{unclear}"
+    else:
+        status = Status.WARNING if undetermined else Status.PASS
+        message = f"Sex labels match expression in all {n_checked} sample(s) that could be called.{unclear}"
+    return Verdict(status=status, check_name=name, message=message, details=details)
 
 
 @check(

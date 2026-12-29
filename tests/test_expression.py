@@ -131,6 +131,45 @@ class TestSexChromosomeConsistency:
         ))
         assert v.status == Status.FAIL
 
+    def _check(self, rows, labels, unit="fpkm", genes=("XIST", "RPS4Y1", "DDX3Y"), **kw):
+        sex = {f"S{i}": x for i, x in enumerate(labels)}
+        return sex_chromosome_consistency(
+            _make_data(np.array(rows, dtype=float), genes=list(genes), unit=unit, sex=sex), **kw,
+        )
+
+    def test_trace_xist_in_male_is_not_a_mismatch(self):
+        # Trace XIST failed 40% of correctly labelled OpenPBTA males in 0.3.0.
+        assert self._check([[0.6, 40.0, 25.0]], ["M"]).status == Status.PASS
+
+    def test_same_call_on_raw_and_log2(self):
+        rows = np.array([[0.6, 40.0, 25.0], [60.0, 1.5, 0.2]])
+        for labels, expected in ((["M", "F"], Status.PASS), (["F", "M"], Status.FAIL)):
+            assert self._check(rows, labels).status == expected
+            assert self._check(np.log2(rows + 1), labels, unit="log2_fpkm").status == expected
+
+    def test_similar_signals_are_undetermined_not_mismatched(self):
+        v = self._check([[70.0, 60.0, 50.0], [0.5, 40.0, 30.0]], ["M", "M"])
+        assert v.status == Status.WARNING
+        assert v.details["undetermined"] == ["S0"]
+
+    def test_male_tumour_expressing_both_is_undetermined(self):
+        # Levels from a TCGA testicular tumour (normalised RSEM).
+        rows = [[11391.9, 1920.9, 2500.4]]
+        assert self._check(rows, ["M"], unit="counts").status == Status.SKIPPED
+        assert self._check(rows, ["M"], unit="counts", mismatch_margin=1.0).status == Status.FAIL
+
+    def test_nothing_callable_is_skipped(self):
+        assert self._check([[0.0, 0.0, 0.0]], ["M"]).status == Status.SKIPPED
+        assert self._check([[np.nan, 40.0, 30.0]], ["F"]).status == Status.SKIPPED
+
+    def test_full_word_labels_are_read(self):
+        assert self._check([[0.0, 40.0, 30.0]], ["Female"]).status == Status.FAIL
+
+    def test_needs_both_chromosomes_and_a_known_unit(self):
+        assert self._check([[5.0, 1.0]], ["F"], genes=("XIST", "OTHER")).status == Status.SKIPPED
+        assert self._check([[5.0, 1.0]], ["F"], genes=("OTHER", "DDX3Y")).status == Status.SKIPPED
+        assert self._check([[5.0, 1.0, 1.0]], ["F"], unit="zscore").status == Status.ERROR
+
     def test_skipped_no_metadata(self):
         v = sex_chromosome_consistency(_make_data(np.ones((2, 3)), genes=["A", "B", "C"]))
         assert v.status == Status.SKIPPED

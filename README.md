@@ -6,10 +6,11 @@ Composable sanity checks for AI-generated scientific results.
 
 Each check is a function: data in, verdict out. Each targets one specific way a result can be wrong while looking plausible. Checks chain into a pipeline you can run on the output of any analysis, whether an AI agent, a script or a person produced it.
 
-**Status: early (v0.3.0).** [Tested on real data](validation/README.md), with mixed results:
+**Status: early (v0.4.0).** [Tested on real data](validation/README.md), with mixed results:
 
 - `excel_date_corruption` found corrupted gene names in all 48 readable files from a random sample of published supplementary tables.
-- Run together on 12 real tumour cohorts, the expression checks failed every one, mostly through false alarms. Do not rely on their default thresholds yet.
+- `sex_chromosome_consistency` raised no false alarms on 1,763 normal samples it was not designed on, and flagged 10 of 2,241 tumours. It cannot judge most testicular tumours.
+- `feature_sample_ratio` still fails every real tumour cohort tried, and `housekeeping_stability` and `expression_range` give false alarms on raw FPKM. Do not rely on their default thresholds yet.
 
 Not for clinical use.
 
@@ -88,7 +89,7 @@ Needs `matrix`; `genes`, `samples`, `unit` and `sex` as noted. The matrix is sam
 | `expression_range` | Values outside the plausible range for `unit` |
 | `nan_fraction` | Too many non-finite values |
 | `housekeeping_stability` | Housekeeping `genes` that vary widely across samples |
-| `sex_chromosome_consistency` | XIST or Y-linked expression that contradicts the `sex` labels |
+| `sex_chromosome_consistency` | XIST against Y-linked expression that contradicts the `sex` labels. Needs `unit`; reports unclear samples as undetermined |
 | `mitochondrial_fraction` | High mitochondrial transcript fraction |
 | `duplicate_samples` | Near-identical samples (skipped above 500 samples) |
 | `feature_sample_ratio` | Far more features than samples |
