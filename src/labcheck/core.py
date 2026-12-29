@@ -1,7 +1,8 @@
 """Core abstractions: Verdict, Check, Pipeline.
 
 Every check is a pure function: data in → verdict out.
-Every pipeline is fail-closed by default: an unresolved check is a failure, not a pass.
+Every pipeline is fail-closed by default: an errored check is a failure, not a pass.
+A pipeline in which no check ran never passes.
 """
 
 from __future__ import annotations
@@ -17,6 +18,9 @@ class Status(str, Enum):
     WARNING = "warning"
     ERROR = "error"
     SKIPPED = "skipped"
+
+
+_DID_NOT_RUN = (Status.SKIPPED, Status.ERROR)
 
 
 @dataclass(frozen=True)
@@ -74,10 +78,14 @@ class CheckImpl:
 
 @dataclass
 class Pipeline:
-    """Composable chain of checks. Fail-closed: errors count as failures."""
+    """Composable chain of checks. Fail-closed: errors count as failures.
+
+    Checks named in `required` must run: a skip, error or absence blocks a pass.
+    """
 
     checks: list[Check] = field(default_factory=list)
     fail_closed: bool = True
+    required: list[str] = field(default_factory=list)
 
     def add(self, c: Check) -> Pipeline:
         self.checks.append(c)
@@ -85,19 +93,33 @@ class Pipeline:
 
     def run(self, data: Any, **kwargs: Any) -> PipelineResult:
         verdicts: list[Verdict] = []
+        ran: set[str] = set()
         for c in self.checks:
             v = c(data, **kwargs)
             verdicts.append(v)
-        return PipelineResult(verdicts=verdicts, fail_closed=self.fail_closed)
+            if v.status not in _DID_NOT_RUN:
+                ran.add(c.name)
+        return PipelineResult(
+            verdicts=verdicts,
+            fail_closed=self.fail_closed,
+            missing_required=[n for n in self.required if n not in ran],
+        )
 
 
 @dataclass(frozen=True)
 class PipelineResult:
     verdicts: list[Verdict]
     fail_closed: bool
+    missing_required: list[str] = field(default_factory=list)
+
+    @property
+    def any_ran(self) -> bool:
+        return any(v.status not in _DID_NOT_RUN for v in self.verdicts)
 
     @property
     def passed(self) -> bool:
+        if not self.any_ran or self.missing_required:
+            return False
         for v in self.verdicts:
             if v.status == Status.FAIL:
                 return False
@@ -116,6 +138,10 @@ class PipelineResult:
     def warnings(self) -> list[Verdict]:
         return [v for v in self.verdicts if v.status == Status.WARNING]
 
+    @property
+    def skipped(self) -> list[Verdict]:
+        return [v for v in self.verdicts if v.status == Status.SKIPPED]
+
     def summary(self) -> str:
         counts = {}
         for v in self.verdicts:
@@ -123,4 +149,10 @@ class PipelineResult:
         status = "PASS" if self.passed else "FAIL"
         parts = [f"{status}:"]
         parts.extend(f"{cnt} {name}" for name, cnt in sorted(counts.items()))
+        if not self.any_ran:
+            parts.append("no checks ran")
+        if self.missing_required:
+            parts.append(f"required but did not run: {', '.join(self.missing_required)}")
+        if self.skipped:
+            parts.append(f"not checked: {', '.join(v.check_name for v in self.skipped)}")
         return " | ".join(parts)

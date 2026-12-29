@@ -181,6 +181,12 @@ def sex_chromosome_consistency(data: dict[str, Any], **kw: Any) -> Verdict:
         )
     genes = [g.upper() for g in data["genes"]]
     samples = data["samples"]
+    if not any(sex_map.get(s, "").upper() in ("M", "F") for s in samples):
+        return Verdict(
+            status=Status.SKIPPED,
+            check_name="sex_chromosome_consistency",
+            message="No sample has an M or F label. Cannot check.",
+        )
     m = _get_matrix(data)
     gene_to_idx = {g: i for i, g in enumerate(genes)}
     xist_idx = gene_to_idx.get("XIST")

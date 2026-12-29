@@ -85,6 +85,12 @@ def gene_symbol_format(data: dict[str, Any], **kw: Any) -> Verdict:
 )
 def excel_date_corruption(data: dict[str, Any], **kw: Any) -> Verdict:
     genes = data.get("genes", [])
+    if not genes:
+        return Verdict(
+            status=Status.SKIPPED,
+            check_name="excel_date_corruption",
+            message="No gene list provided.",
+        )
     corrupted = []
     for g in genes:
         if EXCEL_DATE_PATTERN.match(g.strip()):
@@ -134,6 +140,12 @@ def excel_date_corruption(data: dict[str, Any], **kw: Any) -> Verdict:
 )
 def duplicate_genes(data: dict[str, Any], **kw: Any) -> Verdict:
     genes = data.get("genes", [])
+    if not genes:
+        return Verdict(
+            status=Status.SKIPPED,
+            check_name="duplicate_genes",
+            message="No gene list provided.",
+        )
     seen: dict[str, int] = {}
     for g in genes:
         key = g.strip().upper()

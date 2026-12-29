@@ -6,7 +6,7 @@ Composable sanity checks for AI-generated scientific results.
 
 Each check is a function: data in, verdict out. Each targets one specific way a result can be wrong while looking plausible. Checks chain into a pipeline you can run on the output of any analysis, whether an AI agent, a script or a person produced it.
 
-**Status: early (v0.1.0).** Tested on synthetic data only. Not yet validated on published datasets. Not for clinical use.
+**Status: early (v0.2.0).** Tested on synthetic data only. Not yet validated on published datasets. Not for clinical use.
 
 ## Install
 
@@ -60,7 +60,15 @@ perfect_metric: Suspiciously perfect metric(s): auc=1.0. Check for label leakage
 | `error` | The check could not run or crashed | Yes, unless `fail_closed=False` |
 | `skipped` | The check's inputs were missing, or the data was too large | **No** |
 
-**`passed` does not mean everything was checked.** Skipped checks do not block, so a pipeline in which every check was skipped, or one with no checks, still passes. Look at `result.summary()` or `result.verdicts` to see what actually ran.
+If no check ran, because all were skipped or errored or the pipeline is empty, `passed` is always `False`.
+
+**`passed` does not mean everything was checked.** Individual skips do not block. `result.summary()` names them and `result.skipped` lists them. To insist that particular checks run, name them:
+
+```python
+Pipeline(checks=[train_test_leakage, patient_leakage], required=["patient_leakage"])
+```
+
+If a required check is skipped, errors or is not in the pipeline, the result does not pass, and `result.missing_required` names it.
 
 ## Checks
 

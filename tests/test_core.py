@@ -1,5 +1,8 @@
 """Tests for core abstractions."""
 
+import pytest
+
+from labcheck.checks import bench, expression, gene_id, methodology
 from labcheck.core import Check, CheckImpl, Pipeline, PipelineResult, Status, Verdict, check
 
 
@@ -75,3 +78,67 @@ def test_pipeline_summary():
     result = Pipeline(checks=[f]).run({})
     s = result.summary()
     assert "FAIL" in s
+
+
+@check(name="passes", failure_mode="t")
+def _passes(data, **kw):
+    return Verdict(Status.PASS, "passes", "ok")
+
+
+@check(name="skips", failure_mode="t")
+def _skips(data, **kw):
+    return Verdict(Status.SKIPPED, "skips", "no input")
+
+
+@check(name="errors", failure_mode="t")
+def _errors(data, **kw):
+    raise RuntimeError("oops")
+
+
+@pytest.mark.parametrize("fail_closed", [True, False])
+@pytest.mark.parametrize("checks", [[], [_skips], [_errors], [_skips, _errors]])
+def test_nothing_ran_never_passes(checks, fail_closed):
+    result = Pipeline(checks=checks, fail_closed=fail_closed).run({})
+    assert not result.passed
+    assert "no checks ran" in result.summary()
+
+
+def test_individual_skip_is_reported_but_does_not_block():
+    result = Pipeline(checks=[_passes, _skips]).run({})
+    assert result.passed
+    assert [v.check_name for v in result.skipped] == ["skips"]
+    assert "not checked: skips" in result.summary()
+
+
+@pytest.mark.parametrize("name", ["skips", "errors", "not_in_pipeline"])
+def test_required_check_that_did_not_run_blocks(name):
+    result = Pipeline(
+        checks=[_passes, _skips, _errors], fail_closed=False, required=[name],
+    ).run({})
+    assert not result.passed
+    assert result.missing_required == [name]
+    assert name in result.summary()
+
+
+def test_required_check_that_ran_passes():
+    assert Pipeline(checks=[_passes, _skips], required=["passes"]).run({}).passed
+
+
+ALL_CHECKS = [
+    c
+    for module in (bench, expression, gene_id, methodology)
+    for c in vars(module).values()
+    if isinstance(c, CheckImpl)
+]
+
+
+@pytest.mark.parametrize("c", ALL_CHECKS, ids=lambda c: c.name)
+def test_no_check_passes_on_empty_input(c):
+    assert c({}).status in (Status.SKIPPED, Status.ERROR)
+
+
+def test_sex_check_skips_when_no_sample_is_labelled():
+    v = expression.sex_chromosome_consistency(
+        {"matrix": [[1, 2]], "genes": ["XIST", "ACTB"], "samples": ["a"], "sex": {"b": "M"}}
+    )
+    assert v.status == Status.SKIPPED
