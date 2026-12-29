@@ -22,6 +22,7 @@ NA_TOKENS = {"NA", "N/A", "na", "n/a", "Na", "NaN", "nan", "null", "NULL", "None
 
 @check(
     name="perfect_metric",
+    declared_only=True,
     failure_mode=(
         "AUC = 1.000 on a real biological classification almost certainly "
         "means label leakage: a feature derived from the thing being predicted "
@@ -66,6 +67,7 @@ def perfect_metric(data: dict[str, Any], *, tolerance: float = 0.001, **kw: Any)
 
 @check(
     name="prevalence_blind_metric",
+    declared_only=True,
     failure_mode=(
         "AUC 0.87 looks good until you learn the positive class is 11% "
         "of the data: precision at that prevalence is 0.14. AUC is "
@@ -172,6 +174,7 @@ def sentinel_collision(data: dict[str, Any], **kw: Any) -> Verdict:
 
 @check(
     name="denominator_provenance",
+    declared_only=True,
     failure_mode=(
         "A normalised ratio where numerator and denominator come from "
         "different experimental units (membranes, plates, batches, runs) "
@@ -187,6 +190,14 @@ def denominator_provenance(data: dict[str, Any], **kw: Any) -> Verdict:
             status=Status.SKIPPED,
             check_name="denominator_provenance",
             message="No ratio provenance provided.",
+        )
+    undeclared = [r for r in ratios if not r.get("numerator_unit") or not r.get("denominator_unit")]
+    if undeclared:
+        return Verdict(
+            status=Status.FAIL,
+            check_name="denominator_provenance",
+            message=f"{len(undeclared)} ratio(s) do not declare both units: {undeclared[:5]}.",
+            details={"undeclared": undeclared},
         )
     crossed = []
     for r in ratios:
@@ -208,12 +219,13 @@ def denominator_provenance(data: dict[str, Any], **kw: Any) -> Verdict:
     return Verdict(
         status=Status.PASS,
         check_name="denominator_provenance",
-        message="All ratios are within-unit.",
+        message="All ratios are declared as within-unit. Not independently verified.",
     )
 
 
 @check(
     name="row_count_conservation",
+    declared_only=True,
     failure_mode=(
         "Silent row loss across a pipeline boundary. When 'NA' sentinels "
         "are coerced to null and dropped, or when an exclusion is "
@@ -313,6 +325,7 @@ def file_integrity(data: dict[str, Any], **kw: Any) -> Verdict:
 
 @check(
     name="unsourced_threshold",
+    declared_only=True,
     failure_mode=(
         "A script's docstring says 'plan agreed 2026-12-08' and encodes "
         "several thresholds. No instruction from the scientist approving "
@@ -349,12 +362,13 @@ def unsourced_threshold(data: dict[str, Any], **kw: Any) -> Verdict:
     return Verdict(
         status=Status.PASS,
         check_name="unsourced_threshold",
-        message=f"All {len(thresholds)} threshold(s) have traceable sources.",
+        message=f"All {len(thresholds)} threshold(s) declare a source. Sources not verified.",
     )
 
 
 @check(
     name="circular_validation",
+    declared_only=True,
     failure_mode=(
         "A measurement is validated against the pipeline's own output on "
         "the same data. If the estimator is systematically displaced, the "
@@ -369,6 +383,14 @@ def circular_validation(data: dict[str, Any], **kw: Any) -> Verdict:
             status=Status.SKIPPED,
             check_name="circular_validation",
             message="No validation metadata provided.",
+        )
+    undeclared = [v for v in validations if not v.get("reference_source") or not v.get("target_source")]
+    if undeclared:
+        return Verdict(
+            status=Status.FAIL,
+            check_name="circular_validation",
+            message=f"{len(undeclared)} validation(s) do not declare both sources: {undeclared[:5]}.",
+            details={"undeclared": undeclared},
         )
     circular = []
     for v in validations:
@@ -392,5 +414,5 @@ def circular_validation(data: dict[str, Any], **kw: Any) -> Verdict:
     return Verdict(
         status=Status.PASS,
         check_name="circular_validation",
-        message="No circular validations detected.",
+        message="No circular validations declared. Not independently verified.",
     )

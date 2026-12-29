@@ -17,7 +17,7 @@ from labcheck.checks.bench import (
     sentinel_collision,
     unsourced_threshold,
 )
-from labcheck.core import Status
+from labcheck.core import Pipeline, Status
 
 
 # --- perfect_metric (#04 auc-one-point-zero) ---
@@ -259,3 +259,17 @@ class TestCircularValidation:
     def test_skipped(self):
         v = circular_validation({})
         assert v.status == Status.SKIPPED
+
+
+def test_undeclared_provenance_does_not_pass():
+    assert denominator_provenance({"ratios": [{"numerator_unit": "m1"}]}).status == Status.FAIL
+    assert circular_validation({"validations": [{"target_source": "assay"}]}).status == Status.FAIL
+
+
+def test_declared_checks_are_reported_as_on_trust():
+    result = Pipeline(checks=[denominator_provenance]).run(
+        {"ratios": [{"numerator_unit": "m1", "denominator_unit": "m1"}]}
+    )
+    assert result.passed
+    assert result.on_trust == ["denominator_provenance"]
+    assert "taken on trust: denominator_provenance" in result.summary()

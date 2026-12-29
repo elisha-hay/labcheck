@@ -6,7 +6,12 @@ Composable sanity checks for AI-generated scientific results.
 
 Each check is a function: data in, verdict out. Each targets one specific way a result can be wrong while looking plausible. Checks chain into a pipeline you can run on the output of any analysis, whether an AI agent, a script or a person produced it.
 
-**Status: early (v0.2.0).** Tested on synthetic data only. Not yet validated on published datasets. Not for clinical use.
+**Status: early (v0.3.0).** [Tested on real data](validation/README.md), with mixed results:
+
+- `excel_date_corruption` found corrupted gene names in all 48 readable files from a random sample of published supplementary tables.
+- Run together on 12 real tumour cohorts, the expression checks failed every one, mostly through false alarms. Do not rely on their default thresholds yet.
+
+Not for clinical use.
 
 ## Install
 
@@ -44,7 +49,7 @@ for v in result.failures:
 ```
 
 ```
-FAIL: | 3 fail | 2 pass
+FAIL: | 3 fail | 2 pass | taken on trust: perfect_metric
 excel_date_corruption: 1 gene(s) look like Excel-converted dates: ['1-Mar'].
 patient_leakage: 1 patient(s) have samples in both train and test: ['P1'].
 perfect_metric: Suspiciously perfect metric(s): auc=1.0. Check for label leakage — is a feature derived from the label?
@@ -95,7 +100,7 @@ Needs `genes`.
 | Check | Catches |
 |---|---|
 | `gene_symbol_format` | Malformed identifiers |
-| `excel_date_corruption` | Symbols turned into dates; warns on old MARCH/SEPT symbols |
+| `excel_date_corruption` | Symbols turned into dates or five-digit day counts; warns on old MARCH/SEPT symbols |
 | `duplicate_genes` | Repeated symbols |
 
 ### `labcheck.checks.methodology`
@@ -126,7 +131,10 @@ Derived from failures seen in a real wet-lab measurement workflow.
 
 - **It does not verify that a gene exists.** `gene_symbol_format` checks format only: invented symbols such as `BRAF2` and `TP54` pass.
 - **It does not judge biological plausibility.** A pass means these specific problems were not found, not that the result is right.
-- **Several checks rely on what you declare.** `denominator_provenance`, `unsourced_threshold` and `circular_validation` read metadata you supply and cannot detect false metadata.
+- **Seven checks trust what you declare.** They cannot tell whether it is true, which is the same kind of failure this library exists to catch, and it is not solved here.
+  - `denominator_provenance`, `unsourced_threshold` and `circular_validation` read provenance you state.
+  - `perfect_metric`, `prevalence_blind_metric`, `overfit_gap` and `row_count_conservation` read numbers you report.
+  - `result.summary()` lists any that ran as "taken on trust". They make a missing declaration visible, but if you supply none at all they skip, so use `required` to insist on one.
 - **Default thresholds are starting points.** Set them for your assay.
 
 ## Write your own check

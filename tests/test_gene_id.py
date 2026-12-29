@@ -1,5 +1,9 @@
 """Tests for gene identifier checks."""
 
+from datetime import datetime
+
+import pytest
+
 from labcheck.checks.gene_id import (
     duplicate_genes,
     excel_date_corruption,
@@ -57,3 +61,17 @@ class TestDuplicateGenes:
         v = duplicate_genes({"genes": ["BRAF", "TP53", "BRAF", "EGFR", "TP53"]})
         assert v.status == Status.FAIL
         assert "BRAF" in v.details["duplicates"]
+
+
+@pytest.mark.parametrize("value", [
+    "1-Mar", "2-Sep", "Mar-01", "2019-03-10", "2019-03-10 00:00:00", "3/1/2019",
+    "43161", "43161.0", 43161, datetime(2019, 3, 10),
+])
+def test_excel_forms_seen_in_published_files(value):
+    v = excel_date_corruption({"genes": ["BRAF", "TP53", "EGFR", value]})
+    assert v.status == Status.FAIL
+
+
+def test_entrez_ids_are_not_excel_dates():
+    v = excel_date_corruption({"genes": ["673", "7157", "43161", "38230"]})
+    assert v.status == Status.PASS

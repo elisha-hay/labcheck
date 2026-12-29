@@ -29,11 +29,17 @@ RENAMED_TO = {
     "DEC2": "BHLHE41",
 }
 
+_MONTH = r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*"
 EXCEL_DATE_PATTERN = re.compile(
-    r"^\d{1,2}[/-](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
-    r"|\d{4}[/-]\d{2}[/-]\d{2}$",
+    rf"^(\d{{1,2}}[/ -]{_MONTH}([/ -]\d{{2,4}})?"
+    rf"|{_MONTH}[/ -]\d{{2}}"
+    r"|\d{1,2}/\d{1,2}/\d{2,4}"
+    r"|\d{4}[/-]\d{2}[/-]\d{2}([ T]\d{2}:\d{2}:\d{2}(\.0+)?)?)$",
     re.IGNORECASE,
 )
+# Excel stores a date as a day count: 30000 to 49999 is 1982 to 2036.
+EXCEL_SERIAL_PATTERN = re.compile(r"^[34]\d{4}(\.0)?$")
+NUMERIC_PATTERN = re.compile(r"^\d+(\.0)?$")
 
 
 @check(
@@ -78,8 +84,9 @@ def gene_symbol_format(data: dict[str, Any], **kw: Any) -> Verdict:
     name="excel_date_corruption",
     failure_mode=(
         "Excel silently converts gene symbols to dates: MARCH1 → 1-Mar, "
-        "SEPT2 → 2-Sep. This has corrupted 30%+ of published supplementary "
-        "gene lists (Ziemann et al. 2016, confirmed still occurring 2023). "
+        "SEPT2 → 2-Sep, or a five-digit day count. Found in 30.9% of articles "
+        "with supplementary Excel gene lists, 2014-2020 (Abeysooriya et al. "
+        "2021, 10.1371/journal.pcbi.1008984). "
         "AI models trained on these lists propagate the corruption."
     ),
 )
@@ -91,13 +98,17 @@ def excel_date_corruption(data: dict[str, Any], **kw: Any) -> Verdict:
             check_name="excel_date_corruption",
             message="No gene list provided.",
         )
-    corrupted = []
-    for g in genes:
-        if EXCEL_DATE_PATTERN.match(g.strip()):
-            corrupted.append(g)
+    genes = [str(g).strip() for g in genes]
+    # A list that is mostly numbers holds Entrez IDs, where five digits are normal.
+    mostly_numeric = sum(bool(NUMERIC_PATTERN.match(g)) for g in genes) > len(genes) / 2
+    corrupted = [
+        g for g in genes
+        if EXCEL_DATE_PATTERN.match(g)
+        or (not mostly_numeric and EXCEL_SERIAL_PATTERN.match(g))
+    ]
     renamed_old = []
     for g in genes:
-        g_upper = g.strip().upper()
+        g_upper = g.upper()
         if g_upper in DATE_LIKE_GENES:
             prefix = g_upper.rstrip("0123456789")
             if prefix in RENAMED_TO:

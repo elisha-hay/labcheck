@@ -50,11 +50,15 @@ class Check(Protocol):
 def check(
     name: str,
     failure_mode: str,
+    declared_only: bool = False,
 ) -> Callable[[Callable[..., Verdict]], CheckImpl]:
-    """Decorator to turn a function into a Check."""
+    """Decorator to turn a function into a Check.
+
+    Set `declared_only` if the check reads what the user reports about an analysis, not the data itself.
+    """
 
     def decorator(fn: Callable[..., Verdict]) -> CheckImpl:
-        return CheckImpl(name=name, failure_mode=failure_mode, fn=fn)
+        return CheckImpl(name=name, failure_mode=failure_mode, fn=fn, declared_only=declared_only)
 
     return decorator
 
@@ -64,6 +68,7 @@ class CheckImpl:
     name: str
     failure_mode: str
     fn: Callable[..., Verdict]
+    declared_only: bool = False
 
     def __call__(self, data: Any, **kwargs: Any) -> Verdict:
         try:
@@ -94,15 +99,19 @@ class Pipeline:
     def run(self, data: Any, **kwargs: Any) -> PipelineResult:
         verdicts: list[Verdict] = []
         ran: set[str] = set()
+        on_trust: list[str] = []
         for c in self.checks:
             v = c(data, **kwargs)
             verdicts.append(v)
             if v.status not in _DID_NOT_RUN:
                 ran.add(c.name)
+                if getattr(c, "declared_only", False):
+                    on_trust.append(c.name)
         return PipelineResult(
             verdicts=verdicts,
             fail_closed=self.fail_closed,
             missing_required=[n for n in self.required if n not in ran],
+            on_trust=on_trust,
         )
 
 
@@ -111,6 +120,7 @@ class PipelineResult:
     verdicts: list[Verdict]
     fail_closed: bool
     missing_required: list[str] = field(default_factory=list)
+    on_trust: list[str] = field(default_factory=list)
 
     @property
     def any_ran(self) -> bool:
@@ -153,6 +163,8 @@ class PipelineResult:
             parts.append("no checks ran")
         if self.missing_required:
             parts.append(f"required but did not run: {', '.join(self.missing_required)}")
+        if self.on_trust:
+            parts.append(f"taken on trust: {', '.join(self.on_trust)}")
         if self.skipped:
             parts.append(f"not checked: {', '.join(v.check_name for v in self.skipped)}")
         return " | ".join(parts)

@@ -175,6 +175,7 @@ def batch_effect(data: dict[str, Any], *, variance_threshold: float = 0.3, **kw:
 
 @check(
     name="overfit_gap",
+    declared_only=True,
     failure_mode=(
         "Train AUC 0.99, test AUC 0.65. The model memorised the training "
         "data. AI papers routinely report only test metrics, hiding the gap. "
